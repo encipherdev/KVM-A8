@@ -9,6 +9,9 @@ mount -t devpts devpts /dev/pts
 mount -t configfs none /sys/kernel/config 2>/dev/null || true
 
 mount -t ext4 /dev/mmcblk0p56 /mnt/userdata 2>/dev/null || true
+mkdir -p /lib/firmware /vendor
+cp -a /mnt/userdata/firmware/* /lib/firmware/ 2>/dev/null || true
+ln -sfn /lib/firmware /vendor/firmware
 exec >/mnt/userdata/init.log 2>&1
 set -x
 

@@ -2,6 +2,8 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +66,12 @@ static int create_dumb_fb(int drm_fd, uint32_t w, uint32_t h, struct dumb_fb *fb
     return 0;
 }
 
+static void send_vnc_pointer(int sock, uint8_t mask, uint16_t x, uint16_t y) {
+    uint8_t pkt[6] = {5, mask, (uint8_t)(x >> 8), (uint8_t)(x & 0xff),
+                      (uint8_t)(y >> 8), (uint8_t)(y & 0xff)};
+    write_exact(sock, pkt, 6);
+}
+
 int main(int argc, char **argv) {
     const char *host = argc > 1 ? argv[1] : "127.0.0.1";
     int port = argc > 2 ? atoi(argv[2]) : 5900;
@@ -103,6 +111,19 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "DRM %ux%u pitch=%u crtc=%u\n",
             mode.hdisplay, mode.vdisplay, fbs[0].pitch, crtc_id);
+
+    /* Open touchscreen evdev (/dev/input/event1 = sec_touchscreen) */
+    int ev_fd = open("/dev/input/event1", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int ts_max_x = (int)mode.hdisplay - 1;
+    int ts_max_y = (int)mode.vdisplay - 1;
+    if (ev_fd >= 0) {
+        struct input_absinfo ax = {0}, ay = {0};
+        if (ioctl(ev_fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > 0)
+            ts_max_x = ax.maximum;
+        if (ioctl(ev_fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > 0)
+            ts_max_y = ay.maximum;
+        fprintf(stderr, "Touchscreen event1 range: 0..%d x 0..%d\n", ts_max_x, ts_max_y);
+    }
 
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = {0};
@@ -155,14 +176,65 @@ int main(int argc, char **argv) {
     uint32_t dw = mode.hdisplay, dh = mode.vdisplay;
     int rotate = (dw < dh && vnc_w > vnc_h);
 
+    int raw_x = 0, raw_y = 0, touch_down = 0, touch_dirty = 0;
     uint8_t inc = 0;
     int cur = 1;
+    uint8_t req0[10] = {3, 0, 0, 0, 0, 0,
+                        (uint8_t)(vnc_w >> 8), (uint8_t)(vnc_w & 0xff),
+                        (uint8_t)(vnc_h >> 8), (uint8_t)(vnc_h & 0xff)};
+    if (write_exact(sock, req0, 10) < 0) return 1;
+    inc = 1;
+
     while (1) {
-        uint8_t req[10] = {3, inc, 0, 0, 0, 0,
-                           (uint8_t)(vnc_w >> 8), (uint8_t)(vnc_w & 0xff),
-                           (uint8_t)(vnc_h >> 8), (uint8_t)(vnc_h & 0xff)};
-        if (write_exact(sock, req, 10) < 0) break;
-        inc = 1;
+        struct pollfd pfds[2];
+        int nfds = 1;
+        pfds[0].fd = sock;
+        pfds[0].events = POLLIN;
+        if (ev_fd >= 0) {
+            pfds[1].fd = ev_fd;
+            pfds[1].events = POLLIN;
+            nfds = 2;
+        }
+        int pr = poll(pfds, (nfds_t)nfds, 50);
+        if (pr < 0 && errno != EINTR) break;
+
+        if (ev_fd >= 0 && (pfds[1].revents & POLLIN)) {
+            struct input_event ev;
+            while (read(ev_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                if (ev.type == EV_ABS) {
+                    if (ev.code == ABS_MT_POSITION_X || ev.code == ABS_X) {
+                        raw_x = ev.value;
+                        touch_dirty = 1;
+                    } else if (ev.code == ABS_MT_POSITION_Y || ev.code == ABS_Y) {
+                        raw_y = ev.value;
+                        touch_dirty = 1;
+                    } else if (ev.code == ABS_MT_TRACKING_ID) {
+                        touch_down = (ev.value >= 0) ? 1 : 0;
+                        touch_dirty = 1;
+                    }
+                } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
+                    touch_down = ev.value ? 1 : 0;
+                    touch_dirty = 1;
+                } else if (ev.type == EV_SYN && ev.code == SYN_REPORT && touch_dirty) {
+                    uint16_t vx, vy;
+                    if (rotate) {
+                        int tx = (raw_y * vnc_w) / (ts_max_y > 0 ? ts_max_y : 1);
+                        int ty = ((ts_max_x - raw_x) * vnc_h) / (ts_max_x > 0 ? ts_max_x : 1);
+                        vx = (uint16_t)(tx < 0 ? 0 : (tx >= vnc_w ? vnc_w - 1 : tx));
+                        vy = (uint16_t)(ty < 0 ? 0 : (ty >= vnc_h ? vnc_h - 1 : ty));
+                    } else {
+                        int tx = (raw_x * vnc_w) / (ts_max_x > 0 ? ts_max_x : 1);
+                        int ty = (raw_y * vnc_h) / (ts_max_y > 0 ? ts_max_y : 1);
+                        vx = (uint16_t)(tx < 0 ? 0 : (tx >= vnc_w ? vnc_w - 1 : tx));
+                        vy = (uint16_t)(ty < 0 ? 0 : (ty >= vnc_h ? vnc_h - 1 : ty));
+                    }
+                    send_vnc_pointer(sock, (uint8_t)touch_down, vx, vy);
+                    touch_dirty = 0;
+                }
+            }
+        }
+
+        if (!(pfds[0].revents & POLLIN)) continue;
 
         uint8_t msg_type;
         if (read_exact(sock, &msg_type, 1) < 0) break;
@@ -223,7 +295,10 @@ int main(int argc, char **argv) {
                 len -= (uint32_t)chunk;
             }
         }
-        usleep(50000);
+        uint8_t req[10] = {3, inc, 0, 0, 0, 0,
+                           (uint8_t)(vnc_w >> 8), (uint8_t)(vnc_w & 0xff),
+                           (uint8_t)(vnc_h >> 8), (uint8_t)(vnc_h & 0xff)};
+        if (write_exact(sock, req, 10) < 0) break;
     }
 out:
     return 0;

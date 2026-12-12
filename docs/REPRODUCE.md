@@ -82,9 +82,11 @@ On the tablet (`telnet 192.168.77.2`):
 Important flags:
 - `-M virt,gic-version=3,its=off` (required by host GICv3 without ITS)
 - `-cpu host` (**do NOT pass `pmu=off`**, as Windows `bootmgfw.efi` executes `mrs x8, pmccntr_el0`)
-- `-device ich9-ahci,id=ahci` + `-device ide-hd` for `win11.qcow2` (NVMe hangs on `stornvme.sys` without MSI-X when `its=off`)
-- `-device usb-storage` for `tiny11a64.iso`
+- `-device ich9-ahci,id=ahci` + `-device ide-hd` for `win11.qcow2` during **Phase 1 Setup** (`boot.wim` has native `storahci.sys`; NVMe hangs on `stornvme.sys` without MSI-X when `its=off`)
+- `-device usb-storage,drive=hd0,removable=off,bootindex=1` for `win11.qcow2` in **Phase 2+ / OOBE / Desktop** (`AAVMF` lacks an AHCI DXE driver, so UEFI boots installed `win11.qcow2` via `usb-storage`)
+- `-netdev user,id=net0 -device e1000e,netdev=net0` for native Windows 11 ARM64 internet access (use `set_link e1000e.0 off` in QEMU monitor during OOBE to skip Windows Update/MSA)
 - `-display vnc=0.0.0.0:0,share=force-shared`
+- Touchscreen (`NVT-ts` / `sec_touchscreen` on `/dev/input/event1`): extract `nt36523b_qc_inx_fw.bin` from `super` (`vendor` partition) into `/lib/firmware/` and symlink `/vendor/firmware -> /lib/firmware`; `drm_vnc` forwards touch events via VNC `PointerEvent`.
 
 ```sh
 cp -n /usr/share/AAVMF/AAVMF_VARS.fd /mnt/AAVMF_VARS.fd
