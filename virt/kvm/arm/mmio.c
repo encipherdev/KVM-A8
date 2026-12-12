@@ -185,7 +185,8 @@ int io_mem_abort(struct kvm_vcpu *vcpu, struct kvm_run *run,
 		if (ret)
 			return ret;
 	} else {
-		kvm_err("load/store instruction decoding not implemented\n");
+		kvm_err("load/store instruction decoding not implemented: pc=%lx ipa=%llx hsr=%lx\n",
+			*vcpu_pc(vcpu), (u64)fault_ipa, (unsigned long)kvm_vcpu_get_hsr(vcpu));
 		return -ENOSYS;
 	}
 

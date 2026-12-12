@@ -1467,32 +1467,42 @@ int kvm_arch_init(void *opaque)
 	int ret, cpu;
 	bool in_hyp_mode;
 
+	pr_emerg("KVM_DBG: kvm_arch_init start\n");
 	if (!is_hyp_mode_available()) {
+		pr_emerg("KVM_DBG: HYP mode not available\n");
 		kvm_info("HYP mode not available\n");
 		return -ENODEV;
 	}
 
+	pr_emerg("KVM_DBG: checking target cpus\n");
 	for_each_online_cpu(cpu) {
 		smp_call_function_single(cpu, check_kvm_target_cpu, &ret, 1);
 		if (ret < 0) {
+			pr_emerg("KVM_DBG: CPU %d not supported\n", cpu);
 			kvm_err("Error, CPU %d not supported!\n", cpu);
 			return -ENODEV;
 		}
 	}
 
+	pr_emerg("KVM_DBG: init_common_resources\n");
 	err = init_common_resources();
 	if (err)
 		return err;
 
 	in_hyp_mode = is_kernel_in_hyp_mode();
+	pr_emerg("KVM_DBG: in_hyp_mode=%d\n", in_hyp_mode);
 
 	if (!in_hyp_mode) {
+		pr_emerg("KVM_DBG: calling init_hyp_mode\n");
 		err = init_hyp_mode();
+		pr_emerg("KVM_DBG: init_hyp_mode err=%d\n", err);
 		if (err)
 			goto out_err;
 	}
 
+	pr_emerg("KVM_DBG: calling init_subsystems\n");
 	err = init_subsystems();
+	pr_emerg("KVM_DBG: init_subsystems err=%d\n", err);
 	if (err)
 		goto out_hyp;
 
@@ -1519,6 +1529,7 @@ void kvm_arch_exit(void)
 static int arm_init(void)
 {
 	int rc = kvm_init(NULL, sizeof(struct kvm_vcpu), 0, THIS_MODULE);
+	pr_emerg("KVM_DBG: boot arm_init rc=%d\n", rc);
 	return rc;
 }
 

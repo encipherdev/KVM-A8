@@ -1317,6 +1317,9 @@ static int user_mem_abort(struct kvm_vcpu *vcpu, phys_addr_t fault_ipa,
 	unsigned long flags = 0;
 
 	write_fault = kvm_is_write_fault(vcpu);
+	if (kvm_vcpu_dabt_iss1tw(vcpu) && fault_status == FSC_FAULT &&
+	    (memslot->flags & KVM_MEM_READONLY))
+		write_fault = false;
 	if (fault_status == FSC_PERM && !write_fault) {
 		kvm_err("Unexpected L2 read permission error\n");
 		return -EFAULT;
@@ -1534,7 +1537,9 @@ int kvm_handle_guest_abort(struct kvm_vcpu *vcpu, struct kvm_run *run)
 	memslot = gfn_to_memslot(vcpu->kvm, gfn);
 	hva = gfn_to_hva_memslot_prot(memslot, gfn, &writable);
 	write_fault = kvm_is_write_fault(vcpu);
-	if (kvm_is_error_hva(hva) || (write_fault && !writable)) {
+	if (kvm_is_error_hva(hva) ||
+	    (write_fault && !writable &&
+	     !(kvm_vcpu_dabt_iss1tw(vcpu) && fault_status == FSC_FAULT))) {
 		if (is_iabt) {
 			/* Prefetch Abort on I/O address */
 			kvm_inject_pabt(vcpu, kvm_vcpu_get_hfar(vcpu));

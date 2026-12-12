@@ -1,0 +1,48 @@
+#!/bin/sh
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm /sys/kernel/config /mnt/userdata
+mount -t devpts devpts /dev/pts
+mount -t configfs none /sys/kernel/config 2>/dev/null || true
+
+mount -t ext4 /dev/mmcblk0p56 /mnt/userdata 2>/dev/null || true
+exec >/mnt/userdata/init.log 2>&1
+set -x
+
+uname -a
+ls -la /bin/busybox-extras /lib/ld-musl* /proc/kvm_init
+
+sleep 3
+UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+echo "UDC=$UDC"
+if [ -n "$UDC" ] && [ -d /sys/kernel/config/usb_gadget ]; then
+    G=/sys/kernel/config/usb_gadget/g1
+    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409" "$G/functions/rndis.usb0"
+    echo 0x18d1 > "$G/idVendor"
+    echo 0x4ee2 > "$G/idProduct"
+    echo "R9PW4053V6W" > "$G/strings/0x409/serialnumber"
+    echo "Alpine" > "$G/strings/0x409/manufacturer"
+    echo "TabA8-KVM" > "$G/strings/0x409/product"
+    echo "RNDIS" > "$G/configs/c.1/strings/0x409/configuration"
+    ln -sf "$G/functions/rndis.usb0" "$G/configs/c.1/"
+    echo "$UDC" > "$G/UDC"
+    sleep 2
+    IFACE=$(ls /sys/class/net | grep -E 'usb|rndis' | head -n 1)
+    echo "IFACE=$IFACE"
+    if [ -n "$IFACE" ]; then
+        ip link set "$IFACE" up
+        ip addr add 192.168.77.2/24 dev "$IFACE"
+        ip route add default via 192.168.77.1 2>/dev/null || true
+        echo "nameserver 9.9.9.9" > /etc/resolv.conf
+    fi
+fi
+
+/bin/busybox-extras telnetd -l /bin/sh -p 23 &
+sync
+
+while true; do
+    sleep 5
+done

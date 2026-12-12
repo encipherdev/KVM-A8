@@ -41,7 +41,7 @@
 	({								\
 		void *val = __va_function(sym);				\
 		if (!is_kernel_in_hyp_mode())				\
-			val = phys_to_virt((u64)&val - kimage_voffset);	\
+			val = phys_to_virt((u64)val - kimage_voffset);	\
 		val;							\
 	 })
 
